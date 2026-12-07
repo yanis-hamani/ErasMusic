@@ -1,0 +1,12 @@
+FROM python:3.15-slim
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1
+
+COPY requirements.analytics-consumer.txt .
+RUN pip install --no-cache-dir -r requirements.analytics-consumer.txt
+
+COPY analytics_consumer/ ./analytics_consumer/
+
+CMD ["python", "-m", "analytics_consumer.main"]

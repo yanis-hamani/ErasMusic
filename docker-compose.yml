@@ -18,6 +18,207 @@ services:
       retries: 5
       start_period: 10s
 
+  analytics-postgres:
+    image: postgres:16
+    profiles: ["analytics"]
+    volumes:
+      - analytics_postgres_data:/var/lib/postgresql/data
+      - ./scripts/analytics-psql-init:/docker-entrypoint-initdb.d:ro
+    environment:
+      POSTGRES_USER: "${ANALYTICS_POSTGRES_USER:-analytics_user}"
+      POSTGRES_PASSWORD: "${ANALYTICS_POSTGRES_PASSWORD:-erasmusic_analytics_dev}"
+      POSTGRES_DB: "${ANALYTICS_POSTGRES_DB:-erasmusic_analytics}"
+    ports:
+      - "127.0.0.1:5433:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  analytics-migrate:
+    image: postgres:16
+    profiles: ["analytics"]
+    depends_on:
+      analytics-postgres:
+        condition: service_healthy
+    volumes:
+      - ./scripts/analytics-migrations:/migrations:ro
+    environment:
+      PGPASSWORD: "${ANALYTICS_POSTGRES_PASSWORD:-erasmusic_analytics_dev}"
+      POSTGRES_USER: "${ANALYTICS_POSTGRES_USER:-analytics_user}"
+      POSTGRES_DB: "${ANALYTICS_POSTGRES_DB:-erasmusic_analytics}"
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        psql \
+          -h analytics-postgres \
+          -U "$$POSTGRES_USER" \
+          -d "$$POSTGRES_DB" \
+          -v ON_ERROR_STOP=1 \
+          -f /migrations/1-load-test-runs.sql
+    restart: "no"
+
+  kafka:
+    image: apache/kafka:4.4.0
+    profiles: ["analytics"]
+    hostname: kafka
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_LISTENERS: CONTROLLER://:29093,INTERNAL://:19092,EXTERNAL://:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+    ports:
+      - "127.0.0.1:9092:9092"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  kafka-init:
+    image: apache/kafka:4.4.0
+    profiles: ["analytics"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        /opt/kafka/bin/kafka-topics.sh \
+          --bootstrap-server kafka:19092 \
+          --create \
+          --if-not-exists \
+          --topic user-interactions.v1 \
+          --partitions 8 \
+          --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh \
+          --bootstrap-server kafka:19092 \
+          --describe \
+          --topic user-interactions.v1
+        /opt/kafka/bin/kafka-topics.sh \
+          --bootstrap-server kafka:19092 \
+          --create \
+          --if-not-exists \
+          --topic user-interactions.dlq \
+          --partitions 1 \
+          --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh \
+          --bootstrap-server kafka:19092 \
+          --describe \
+          --topic user-interactions.dlq
+    restart: "no"
+
+  analytics-consumer:
+    build:
+      context: .
+      dockerfile: Dockerfile.analytics-consumer
+    profiles: ["analytics"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      KAFKA_INTERACTION_TOPIC: user-interactions.v1
+      KAFKA_INTERACTION_DLQ_TOPIC: user-interactions.dlq
+      KAFKA_CONSUMER_GROUP_ID: "${KAFKA_CONSUMER_GROUP_ID:-erasmusic-analytics}"
+      ANALYTICS_CONSUMER_BATCH_SIZE: "${ANALYTICS_CONSUMER_BATCH_SIZE:-500}"
+      ANALYTICS_CONSUMER_BATCH_TIMEOUT_MS: "${ANALYTICS_CONSUMER_BATCH_TIMEOUT_MS:-1000}"
+      ANALYTICS_POSTGRES_HOST: analytics-postgres
+      ANALYTICS_POSTGRES_PORT: 5432
+      ANALYTICS_POSTGRES_USER: "${ANALYTICS_POSTGRES_USER:-analytics_user}"
+      ANALYTICS_POSTGRES_PASSWORD: "${ANALYTICS_POSTGRES_PASSWORD:-erasmusic_analytics_dev}"
+      ANALYTICS_POSTGRES_DB: "${ANALYTICS_POSTGRES_DB:-erasmusic_analytics}"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      analytics-postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  analytics-producer:
+    build:
+      context: .
+      dockerfile: Dockerfile.analytics-producer
+    profiles: ["producer"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      KAFKA_INTERACTION_TOPIC: user-interactions.v1
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  load-control:
+    build:
+      context: .
+      dockerfile: Dockerfile.load-control
+    profiles: ["analytics"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      KAFKA_INTERACTION_TOPIC: user-interactions.v1
+      ANALYTICS_POSTGRES_HOST: analytics-postgres
+      ANALYTICS_POSTGRES_PORT: 5432
+      ANALYTICS_POSTGRES_USER: "${ANALYTICS_POSTGRES_USER:-analytics_user}"
+      ANALYTICS_POSTGRES_PASSWORD: "${ANALYTICS_POSTGRES_PASSWORD:-erasmusic_analytics_dev}"
+      ANALYTICS_POSTGRES_DB: "${ANALYTICS_POSTGRES_DB:-erasmusic_analytics}"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      analytics-migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 35s
+
+  grafana:
+    image: grafana/grafana:13.0.14
+    profiles: ["analytics"]
+    depends_on:
+      analytics-postgres:
+        condition: service_healthy
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-erasmusic_grafana_dev}"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/erasmusic-analytics.json
+      ANALYTICS_POSTGRES_USER: "${ANALYTICS_POSTGRES_USER:-analytics_user}"
+      ANALYTICS_POSTGRES_PASSWORD: "${ANALYTICS_POSTGRES_PASSWORD:-erasmusic_analytics_dev}"
+      ANALYTICS_POSTGRES_DB: "${ANALYTICS_POSTGRES_DB:-erasmusic_analytics}"
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:3000/api/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
   neo4j:
     image: neo4j:2026.09.0
     volumes:
@@ -116,6 +317,10 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./app:/app/app
+      - ./analytics_consumer:/app/analytics_consumer
+      - ./analytics_producer:/app/analytics_producer
+      - ./load_control:/app/load_control
+      - ./grafana:/app/grafana:ro
       - ./tests:/app/tests
     environment:
       NEO4J_URI: bolt://neo4j:7687
@@ -136,6 +341,9 @@ services:
     restart: unless-stopped
 
 volumes:
+  analytics_postgres_data:
+  grafana_data:
+  kafka_data:
   neo4j_logs:
   neo4j_conf:
   neo4j_data:

@@ -12,6 +12,13 @@ flowchart LR
     API -->|asyncpg| PostgreSQL[(PostgreSQL)]
     API -->|Neo4j driver| Neo4j[(Neo4j)]
     API -->|OAuth and Web API| Spotify[Spotify]
+    Browser[Load Lab browser] -->|REST and polling| LoadControl[Load-control FastAPI]
+    LoadControl -->|run metadata| Analytics[(Analytics PostgreSQL)]
+    LoadControl -->|shared producer runtime| Kafka[(Kafka)]
+    Producer[CLI event producer] -->|interaction events| Kafka
+    Kafka -->|consumer group| Consumer[Analytics consumers]
+    Consumer --> Analytics
+    Grafana[Grafana] -->|SQL queries| Analytics
     PostgreSQL --> PGVolume[(postgres_data)]
     Neo4j --> NeoVolume[(neo4j_data)]
 ```
@@ -22,6 +29,11 @@ flowchart LR
 | PostgreSQL | Users, refresh tokens, chats, messages, OAuth state and encrypted Spotify credentials |
 | Neo4j | Friendships, groups, imported music catalog, affinities and recommendations |
 | Spotify | Optional OAuth identity, top tracks/artists and live catalog search |
+| Kafka | Durable, partitioned stream of recommendation interaction events |
+| Analytics producer | Generates configurable, correlated recommendation funnels for demonstrations |
+| Load control | Local browser UI and REST API for persistent, stoppable load tests |
+| Analytics PostgreSQL | Interaction events isolated from transactional data |
+| Grafana | Dashboards backed by the analytics PostgreSQL datasource |
 | Dishka | Creates application-scoped database connections and request-scoped services/repositories |
 | Docker Compose | Runs the API and databases, applies schemas and optionally loads sample data |
 
@@ -36,10 +48,76 @@ The Compose stack contains these services:
 | `neo4j-init` | One-shot service that waits for Neo4j and applies uniqueness constraints |
 | `api` | Builds the Python image and starts Uvicorn after PostgreSQL is healthy and Neo4j initialization succeeds |
 | `postgres-seed`, `neo4j-seed` | Optional one-shot services enabled by the `seed` profile |
+| `kafka` | Optional single-node KRaft broker enabled by the `analytics` profile |
+| `kafka-init` | One-shot service that creates the interaction and dead-letter topics |
+| `analytics-consumer` | Independently scalable consumer group that validates and stores interaction events |
+| `analytics-producer` | Manual one-shot service enabled by the `producer` profile |
+| `analytics-postgres` | Separate persistent PostgreSQL 16 instance for event analytics |
+| `analytics-migrate` | One-shot service that idempotently applies analytics migrations to new or existing volumes |
+| `load-control` | Persistent load-test REST API and static browser UI bound to localhost port 8080 |
+| `grafana` | Analytics UI with its PostgreSQL datasource provisioned at startup |
 
 Database files are stored in named volumes. The API source and tests are bind
 mounted for development, and Uvicorn runs with automatic reload. Database and
 secret values are provided through environment variables.
+
+The analytics services are opt-in. Enabling the `analytics` Compose profile
+starts Kafka, analytics PostgreSQL, and Grafana alongside the normal stack.
+Kafka advertises `kafka:19092` to containers and `localhost:9092` to host-side
+tools. Automatic topic creation is disabled; `kafka-init` idempotently creates
+`user-interactions.v1` with eight partitions and `user-interactions.dlq` with
+one partition. Both use replication factor one for this local demonstration.
+
+Analytics PostgreSQL initializes `interaction_events` from
+`scripts/analytics-psql-init/`. The `analytics-migrate` service applies the
+idempotent files in `scripts/analytics-migrations/` after the database is
+healthy, including `load_test_runs` and its partial unique index that permits
+only one pending, running, or stopping row. This runs for both fresh and
+existing analytics volumes. Event, session, recommendation, and load-test
+identifiers provide the correlation required for recommendation funnels.
+Grafana reads this database through the provisioned `ErasMusic Analytics`
+datasource. Kafka, analytics PostgreSQL, and Grafana each use a named volume.
+
+All `analytics-consumer` instances join the `erasmusic-analytics` group. Each
+instance validates camel-case JSON events and inserts batches of at most 500
+records with `ON CONFLICT DO NOTHING`, making replayed event IDs idempotent.
+Malformed events are wrapped with their source topic, partition, and offset and
+published to the dead-letter topic. Source offsets are committed only after
+both dead-letter publishing and the PostgreSQL transaction succeed. A runtime
+database or dead-letter failure therefore exits the process without committing;
+Compose restarts it and Kafka redelivers the batch.
+
+The `analytics-producer` creates a unique load-test identifier and generates
+ordered impression, click, and conversion journeys. Messages use the session ID
+as their Kafka key so all events from one simulated session remain in partition
+order. Event count, rate, virtual users, click probability, conversion
+probability, and random seed are configurable from its command line. The
+producer also supports deterministic duplicate and malformed-message
+replacement probabilities. The producer is never part of normal analytics
+startup.
+
+The `load-control` service reuses that producer runtime behind a second FastAPI
+application. Its static, vanilla-JavaScript UI calls `POST /api/load-tests`,
+polls `GET /api/load-tests` once per second, reads individual runs with
+`GET /api/load-tests/{id}`, and requests graceful shutdown through
+`POST /api/load-tests/{id}/stop`. It is exposed only on `127.0.0.1:8080` and has
+no authentication because it is a local development control surface.
+
+Run metadata moves through `pending`, `running`, and optionally `stopping`
+before reaching `completed`, `stopped`, or `failed`. A stop event prevents the
+runtime from scheduling additional messages; already scheduled sends are
+drained and counted only after Kafka acknowledges them. Progress and event
+counts are periodically persisted in analytics PostgreSQL, while the displayed
+stored count is calculated from `interaction_events` for the same load-test ID.
+On startup, `load-control` marks any rows left active by a previous process as
+`interrupted`. During an orderly container shutdown it first requests the same
+graceful drain and only cancels the task after its 30-second internal timeout.
+The database constraint and in-process lock jointly enforce one active run.
+
+Grafana provisions both its PostgreSQL datasource and the source-controlled
+`ErasMusic Analytics` dashboard at startup. The dashboard is read-only, opens as
+the Grafana home page after authentication, refreshes every five seconds, and
+supports filtering every panel by load-test ID and time range.
 
 ## API layers
 

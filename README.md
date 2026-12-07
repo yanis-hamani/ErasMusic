@@ -51,6 +51,146 @@ ErasMusic is a social media platform that lets you meet new people through share
 
    A successful response reports both PostgreSQL and Neo4j as connected.
 
+### Optional analytics infrastructure
+
+Start the application together with Kafka, the analytics PostgreSQL database,
+and Grafana by enabling the `analytics` profile:
+
+```bash
+docker compose --profile analytics up -d --build
+```
+
+The profile provisions the following resources automatically:
+
+- the eight-partition Kafka topic `user-interactions.v1`;
+- the single-partition dead-letter topic `user-interactions.dlq`;
+- the `interaction_events` table and its analytics indexes;
+- the persistent `load_test_runs` history and one-active-run constraint;
+- a scalable analytics consumer using the `erasmusic-analytics` consumer group;
+- a Grafana PostgreSQL datasource named `ErasMusic Analytics`;
+- a source-controlled funnel dashboard configured as Grafana's home page;
+- the browser-based ErasMusic Load Lab for starting and stopping test runs.
+
+Kafka is available to host-side tools at `localhost:9092` and to Compose
+services at `kafka:19092`. The separate analytics database is available at
+`localhost:5433`, the Load Lab is available at <http://localhost:8080>, and
+Grafana is available at <http://localhost:3000>.
+After signing in, Grafana opens the provisioned `ErasMusic Analytics` dashboard
+without requiring datasource or panel configuration. It refreshes every five
+seconds and initially displays the last fifteen minutes.
+
+#### Browser-based load testing
+
+Open <http://localhost:8080> after starting the analytics profile. The Load Lab
+offers these presets:
+
+- **Quick:** 100 messages at 20 events per second;
+- **Normal:** 10,000 messages at 500 events per second;
+- **Stress:** 100,000 messages at 5,000 events per second.
+
+You can also enter a custom message count, target rate, virtual-user count,
+funnel probabilities, and deterministic behavior seed. Limits are 1,000,000
+messages, 50,000 events per second, and 10,000 virtual users. Only one load test
+can be active at a time.
+
+The active-run view polls once per second and shows Kafka acknowledgements,
+events already stored in analytics PostgreSQL, actual throughput, elapsed time,
+and the acknowledged event mix. **Stop gracefully** prevents new messages from
+being scheduled and waits for in-flight Kafka acknowledgements before marking
+the run stopped. Run history remains available after container recreation.
+Each run includes a Grafana link filtered by its `loadTestId`.
+
+Advanced controls can replace generated messages with duplicates or malformed
+JSON. Duplicate messages reuse an event ID and exercise the consumer's
+idempotent insert path. Malformed messages exercise the dead-letter path. These
+replacements do not change the exact number of Kafka messages requested.
+
+Verify the topic configuration with:
+
+```bash
+docker compose --profile analytics exec kafka \
+  /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server kafka:19092 \
+  --describe \
+  --topic user-interactions.v1
+```
+
+Follow the consumer's structured logs with:
+
+```bash
+docker compose --profile analytics logs -f analytics-consumer
+```
+
+Run more consumer instances, up to the topic's eight useful parallel workers,
+with:
+
+```bash
+docker compose --profile analytics up -d \
+  --scale analytics-consumer=4 \
+  analytics-consumer
+```
+
+All instances join the same consumer group. Kafka reassigns the eight source
+partitions across them; additional instances beyond eight remain idle.
+
+Generate the default correlated demonstration load of 100 events at 20 events
+per second using a reproducible behavior seed of `42`:
+
+```bash
+docker compose \
+  --profile analytics \
+  --profile producer \
+  run --rm analytics-producer
+```
+
+The producer prints its `loadTestId`, which is available in the Grafana
+dashboard's **Load test** selector after the consumer stores the events. Every
+click follows an impression and every conversion follows a click with the same
+session and recommendation context.
+
+Customize a run with:
+
+```bash
+docker compose \
+  --profile analytics \
+  --profile producer \
+  run --rm analytics-producer \
+  --events 10000 \
+  --events-per-second 500 \
+  --virtual-users 200 \
+  --click-probability 0.30 \
+  --conversion-probability 0.15 \
+  --duplicate-probability 0.02 \
+  --malformed-probability 0.01 \
+  --seed 42
+```
+
+The producer is a manual one-shot service and never generates events during a
+normal analytics stack startup.
+
+Verify the analytics schema with:
+
+```bash
+docker compose --profile analytics exec analytics-postgres \
+  psql -U "${ANALYTICS_POSTGRES_USER:-analytics_user}" \
+  -d "${ANALYTICS_POSTGRES_DB:-erasmusic_analytics}" \
+  -c '\d interaction_events'
+```
+
+The analytics PostgreSQL, Kafka, and Grafana data use named volumes and survive
+normal container recreation. As with the application databases,
+`docker compose down -v` explicitly deletes them.
+
+After the analytics stack is healthy, run the end-to-end consumer smoke test:
+
+```bash
+python scripts/smoke-test-analytics-consumer.py
+```
+
+It publishes one valid event twice and one malformed event, then verifies that
+PostgreSQL contains one idempotent row and that Kafka retained the malformed
+event in the dead-letter topic.
+
 ## Optional Spotify setup
 
 1. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
@@ -94,8 +234,12 @@ See `/docs` for all Spotify routes.
 | Swagger UI | <http://localhost:8000/docs> |
 | ReDoc | <http://localhost:8000/redoc> |
 | Health check | <http://localhost:8000/health> |
+| Load Lab | <http://localhost:8080> |
+| Grafana | <http://localhost:3000> |
+| Kafka | `localhost:9092` |
 | Neo4j Browser | <http://localhost:7474> |
 | PostgreSQL | `localhost:5432` |
+| Analytics PostgreSQL | `localhost:5433` |
 | Neo4j Bolt | `bolt://localhost:7687` |
 
 Neo4j Browser credentials:
@@ -110,16 +254,48 @@ PostgreSQL development connection:
 - Database: the `POSTGRES_DB` value in `.env` (default: `mydatabase`)
 - Password: the `POSTGRES_PASSWORD` value in `.env`
 
+Analytics development credentials:
+
+- PostgreSQL username: `ANALYTICS_POSTGRES_USER` (default: `analytics_user`)
+- PostgreSQL database: `ANALYTICS_POSTGRES_DB` (default: `erasmusic_analytics`)
+- PostgreSQL password: `ANALYTICS_POSTGRES_PASSWORD`
+- Grafana username: `GRAFANA_ADMIN_USER` (default: `admin`)
+- Grafana password: `GRAFANA_ADMIN_PASSWORD`
+
 ## Development workflow
 
-The `app/` and `tests/` directories are mounted into the API container, and
-Uvicorn runs with reload enabled. Python source and test changes are available
-without rebuilding the image.
+The `app/`, analytics packages, Grafana configuration, and `tests/` directories
+are mounted into the API container, and Uvicorn runs with reload enabled.
+Python source and test changes are available without rebuilding the API image.
+The dedicated analytics consumer, producer, and load-control images must be
+rebuilt after changing their source or requirements.
 
-Rebuild only after changing `Dockerfile` or `requirements.txt`:
+Rebuild the API after changing its `Dockerfile` or `requirements.txt`:
 
 ```bash
 docker compose up --build
+```
+
+Rebuild only the analytics consumer after changing its source, Dockerfile, or
+requirements:
+
+```bash
+docker compose --profile analytics up -d --build analytics-consumer
+```
+
+The producer image is rebuilt automatically by adding `--build` to its one-shot
+command:
+
+```bash
+docker compose --profile analytics --profile producer \
+  run --rm --build analytics-producer
+```
+
+Rebuild and restart only the Load Lab after changing `load_control/`, the
+producer runtime it shares, its Dockerfile, or its requirements:
+
+```bash
+docker compose --profile analytics up -d --build load-control
 ```
 
 ## Running tests
@@ -138,7 +314,8 @@ docker compose run --rm api python -m unittest discover -v
 
 ### Reset and reseed
 
-The following command permanently deletes all local PostgreSQL and Neo4j data:
+The following command permanently deletes all local PostgreSQL, Neo4j, Kafka,
+and Grafana data:
 
 ```bash
 docker compose down -v --remove-orphans
@@ -152,10 +329,13 @@ docker compose logs -f postgres-seed neo4j-seed
 ```
 
 Use the same reset procedure after changing PostgreSQL initialization scripts
-or when a seed import fails partway through. Existing installations created
-before the Spotify tables were added must be reset (or migrated manually),
-because `scripts/psql-init/` runs only when the PostgreSQL volume is first
-created.
+or when a seed import fails partway through. Both `scripts/psql-init/` and
+`scripts/analytics-psql-init/` run only when their respective PostgreSQL volume
+is first created. The idempotent files in `scripts/analytics-migrations/` are
+also applied by `analytics-migrate` whenever the analytics profile starts, so
+the load-test history schema is added to existing analytics volumes without a
+reset. Other initialization schema changes still require an explicit migration
+or a volume reset.
 
 ## Troubleshooting
 

@@ -1,0 +1,23 @@
+apiVersion: 1
+
+prune: true
+
+datasources:
+  - name: ErasMusic Analytics
+    uid: erasmusic-analytics-postgres
+    type: postgres
+    access: proxy
+    url: analytics-postgres:5432
+    user: $ANALYTICS_POSTGRES_USER
+    database: $ANALYTICS_POSTGRES_DB
+    isDefault: true
+    editable: false
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 20
+      maxIdleConns: 5
+      connMaxLifetime: 14400
+    secureJsonData:
+      password: $ANALYTICS_POSTGRES_PASSWORD

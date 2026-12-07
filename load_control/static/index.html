@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ErasMusic Load Lab</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <h1>ErasMusic Load Lab</h1>
+          <p>Generate test events and monitor the analytics pipeline.</p>
+        </div>
+        <div class="topbar-actions">
+          <span class="connection"><i></i> Pipeline online</span>
+          <a class="button button-secondary" data-grafana-general target="_blank" rel="noreferrer">Open Grafana</a>
+        </div>
+      </header>
+
+      <div class="layout">
+        <section class="panel control-panel">
+          <div class="section-heading">
+            <div>
+              <h2>New load test</h2>
+              <p>Only one test can run at a time.</p>
+            </div>
+          </div>
+
+          <div class="presets" aria-label="Load presets">
+            <button type="button" class="preset active" data-preset="quick"><strong>Quick</strong><span>100 at 20/s</span></button>
+            <button type="button" class="preset" data-preset="normal"><strong>Normal</strong><span>10,000 at 500/s</span></button>
+            <button type="button" class="preset" data-preset="stress"><strong>Stress</strong><span>100,000 at 5,000/s</span></button>
+          </div>
+
+          <form id="load-form">
+            <div class="form-grid">
+              <label><span>Total messages</span><input id="events" name="events" type="number" min="1" max="1000000" value="100" required></label>
+              <label><span>Events per second</span><input id="eventsPerSecond" name="eventsPerSecond" type="number" min="0.1" max="50000" step="0.1" value="20" required></label>
+              <label><span>Virtual users</span><input id="virtualUsers" name="virtualUsers" type="number" min="1" max="10000" value="10" required></label>
+              <label><span>Seed</span><input id="seed" name="seed" type="number" min="-2147483648" max="2147483647" value="42" required></label>
+              <label><span>Click probability (0–1)</span><input id="clickProbability" name="clickProbability" type="number" min="0" max="1" step="0.01" value="0.25" required></label>
+              <label><span>Conversion probability (0–1)</span><input id="conversionProbability" name="conversionProbability" type="number" min="0" max="1" step="0.01" value="0.10" required></label>
+            </div>
+
+            <details>
+              <summary>Fault injection</summary>
+              <div class="form-grid advanced-grid">
+                <label>
+                  <span>Duplicate probability (0–1)</span>
+                  <input id="duplicateProbability" name="duplicateProbability" type="number" min="0" max="1" step="0.01" value="0">
+                  <small>Reuses event IDs to test idempotency.</small>
+                </label>
+                <label>
+                  <span>Malformed probability (0–1)</span>
+                  <input id="malformedProbability" name="malformedProbability" type="number" min="0" max="1" step="0.01" value="0">
+                  <small>Sends invalid JSON to the dead-letter topic.</small>
+                </label>
+              </div>
+            </details>
+
+            <button id="start-button" class="button button-primary button-wide" type="submit">Start load test</button>
+          </form>
+        </section>
+
+        <section id="run-panel" class="panel run-panel empty">
+          <div id="empty-state" class="empty-state">
+            <h2>No active test</h2>
+            <p>Start a load test to see its progress here.</p>
+          </div>
+
+          <div id="run-content" hidden>
+            <div class="section-heading">
+              <div>
+                <p id="run-label">Current test</p>
+                <h2 id="run-title">Load test</h2>
+              </div>
+              <span id="run-status" class="status">Pending</span>
+            </div>
+
+            <div class="progress-header"><span id="progress-copy">0 / 0 acknowledged</span><strong id="progress-percent">0%</strong></div>
+            <div class="progress-track"><div id="progress-bar"></div></div>
+
+            <div class="metric-grid">
+              <article><span>Kafka acknowledged</span><strong id="produced-metric">0</strong></article>
+              <article><span>PostgreSQL stored</span><strong id="stored-metric">0</strong></article>
+              <article><span>Actual throughput</span><strong id="rate-metric">0/s</strong></article>
+              <article><span>Elapsed</span><strong id="elapsed-metric">0s</strong></article>
+            </div>
+
+            <div class="event-breakdown">
+              <h3>Message types</h3>
+              <div id="event-counts" class="count-chips"></div>
+            </div>
+
+            <p id="run-error" class="error-message" hidden></p>
+            <div class="run-actions">
+              <button id="stop-button" type="button" class="button button-danger">Stop gracefully</button>
+              <a id="grafana-run-link" class="button button-secondary" target="_blank" rel="noreferrer">View in Grafana</a>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel history-panel">
+        <div class="section-heading">
+          <div>
+            <h2>Recent load tests</h2>
+            <p>Run history is stored in analytics PostgreSQL.</p>
+          </div>
+          <button id="refresh-button" type="button" class="icon-button" aria-label="Refresh history">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Status</th><th>Load test</th><th>Messages</th><th>Stored</th><th>Target rate</th><th>Duration</th><th>Faults</th><th></th></tr></thead>
+            <tbody id="history-body"><tr><td colspan="8" class="loading">Loading tests…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <div id="toast" role="status"></div>
+  </body>
+</html>

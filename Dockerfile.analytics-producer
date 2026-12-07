@@ -1,0 +1,12 @@
+FROM python:3.15-slim
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1
+
+COPY requirements.analytics-producer.txt .
+RUN pip install --no-cache-dir -r requirements.analytics-producer.txt
+
+COPY analytics_producer/ ./analytics_producer/
+
+ENTRYPOINT ["python", "-m", "analytics_producer.main"]
