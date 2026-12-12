@@ -1,7 +1,7 @@
 const presets = {
-  quick: { events: 100, eventsPerSecond: 20, virtualUsers: 10, clickProbability: 0.25, conversionProbability: 0.10, duplicateProbability: 0, malformedProbability: 0, seed: 42 },
-  normal: { events: 10000, eventsPerSecond: 500, virtualUsers: 200, clickProbability: 0.30, conversionProbability: 0.15, duplicateProbability: 0, malformedProbability: 0, seed: 42 },
-  stress: { events: 100000, eventsPerSecond: 5000, virtualUsers: 1000, clickProbability: 0.30, conversionProbability: 0.15, duplicateProbability: 0, malformedProbability: 0, seed: 42 },
+  quick: { events: 10000, eventsPerSecond: 1000, virtualUsers: 100, clickProbability: 0.25, conversionProbability: 0.10, duplicateProbability: 0, malformedProbability: 0, seed: 42 },
+  normal: { events: 150000, eventsPerSecond: 5000, virtualUsers: 500, clickProbability: 0.30, conversionProbability: 0.15, duplicateProbability: 0, malformedProbability: 0, seed: 42 },
+  stress: { events: 600000, eventsPerSecond: 15000, virtualUsers: 1000, clickProbability: 0.30, conversionProbability: 0.15, duplicateProbability: 0, malformedProbability: 0, seed: 42 },
 };
 
 const activeStatuses = new Set(["pending", "running", "stopping"]);

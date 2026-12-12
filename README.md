@@ -88,9 +88,11 @@ seconds and initially displays the last fifteen minutes.
 Open <http://localhost:8080> after starting the analytics profile. The Load Lab
 offers these presets:
 
-- **Quick:** 100 messages at 20 events per second;
-- **Normal:** 10,000 messages at 500 events per second;
-- **Stress:** 100,000 messages at 5,000 events per second.
+| Preset | Total messages | Target events/s | Virtual users | Target duration |
+|---|---:|---:|---:|---:|
+| Quick (default) | 10,000 | 1,000 | 100 | 10 s |
+| Normal | 150,000 | 5,000 | 500 | 30 s |
+| Stress | 600,000 | 15,000 | 1,000 | 40 s |
 
 You can also enter a custom message count, target rate, virtual-user count,
 funnel probabilities, and deterministic behavior seed. Limits are 1,000,000
