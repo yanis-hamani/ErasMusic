@@ -9,10 +9,10 @@ datasources:
     access: proxy
     url: analytics-postgres:5432
     user: $ANALYTICS_POSTGRES_USER
-    database: $ANALYTICS_POSTGRES_DB
     isDefault: true
     editable: false
     jsonData:
+      database: $ANALYTICS_POSTGRES_DB
       sslmode: disable
       postgresVersion: 1600
       timescaledb: false

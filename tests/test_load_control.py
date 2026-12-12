@@ -252,5 +252,9 @@ class LoadControlApiTests(unittest.TestCase):
         self.assertIn(
             "CREATE TABLE IF NOT EXISTS load_test_runs", migration.read_text()
         )
-        self.assertTrue((ROOT / "load_control/static/app.js").is_file())
+        app_javascript = (ROOT / "load_control/static/app.js").read_text()
+        self.assertIn("run.startedAt || run.createdAt", app_javascript)
+        self.assertIn("finishedAt + 60_000", app_javascript)
+        self.assertIn("grafanaUrl(run)", app_javascript)
+        self.assertNotIn("grafanaUrl(run.id)", app_javascript)
         self.assertTrue((ROOT / "load_control/static/styles.css").is_file())

@@ -63,6 +63,8 @@ secret values are provided through environment variables.
 
 The analytics services are opt-in. Enabling the `analytics` Compose profile
 starts Kafka, analytics PostgreSQL, and Grafana alongside the normal stack.
+The [streaming analytics lab](streaming.md) walks through these services from
+startup to querying the stored events and the separate recommendation graph.
 Kafka advertises `kafka:19092` to containers and `localhost:9092` to host-side
 tools. Automatic topic creation is disabled; `kafka-init` idempotently creates
 `user-interactions.v1` with eight partitions and `user-interactions.dlq` with
@@ -81,6 +83,17 @@ datasource. Kafka, analytics PostgreSQL, and Grafana each use a named volume.
 All `analytics-consumer` instances join the `erasmusic-analytics` group. Each
 instance validates camel-case JSON events and inserts batches of at most 500
 records with `ON CONFLICT DO NOTHING`, making replayed event IDs idempotent.
+The Compose service has neither a fixed container name nor a published host
+port, allowing `scripts/scale-consumers.sh` to scale it manually from one to the
+topic's maximum of eight useful instances. The script also lists the running
+consumer containers after Compose completes.
+The host-side `scripts/autoscale-consumers.py` process checks total consumer
+group lag approximately every ten seconds and delegates every count change to
+the same manual scaling script. Lag above 5,000 adds one instance. Lag below 500
+for a continuous 60-second window removes one instance. Counts are clamped from
+one through eight, and a 30-second cooldown after scaling limits Kafka partition
+rebalances. Docker control remains on the host; no service mounts the Docker
+socket.
 Malformed events are wrapped with their source topic, partition, and offset and
 published to the dead-letter topic. Source offsets are committed only after
 both dead-letter publishing and the PostgreSQL transaction succeed. A runtime

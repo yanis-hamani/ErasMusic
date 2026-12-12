@@ -14,9 +14,18 @@ const emptyState = document.querySelector("#empty-state");
 const historyBody = document.querySelector("#history-body");
 let displayedRunId = null;
 
-function grafanaUrl(runId = null) {
+function grafanaUrl(run = null) {
   const base = `${window.location.protocol}//${window.location.hostname}:3000/d/erasmusic-analytics/erasmusic-analytics`;
-  return runId ? `${base}?var-load_test_id=${encodeURIComponent(runId)}&from=now-15m&to=now` : base;
+  if (!run) return base;
+
+  const startedAt = Date.parse(run.startedAt || run.createdAt);
+  const finishedAt = Date.parse(run.finishedAt);
+  const params = new URLSearchParams({
+    "var-load_test_id": run.id,
+    from: Number.isNaN(startedAt) ? "now-15m" : String(Math.max(0, startedAt - 60_000)),
+    to: Number.isNaN(finishedAt) ? "now" : String(finishedAt + 60_000),
+  });
+  return `${base}?${params.toString()}`;
 }
 
 document.querySelectorAll("[data-grafana-general]").forEach((link) => { link.href = grafanaUrl(); });
@@ -129,7 +138,7 @@ function renderRun(run) {
   error.textContent = run.error || "";
   stopButton.hidden = !isActive;
   stopButton.disabled = run.status === "stopping";
-  document.querySelector("#grafana-run-link").href = grafanaUrl(run.id);
+  document.querySelector("#grafana-run-link").href = grafanaUrl(run);
   startButton.disabled = isActive;
 }
 
@@ -148,7 +157,7 @@ function renderHistory(runs) {
       <td>${formatNumber(run.eventsPerSecond)}/s</td>
       <td>${formatDuration(run.elapsedSeconds)}</td>
       <td>${faults}</td>
-      <td><a class="table-link" href="${grafanaUrl(run.id)}" target="_blank" rel="noreferrer">Grafana ↗</a></td>
+      <td><a class="table-link" href="${grafanaUrl(run)}" target="_blank" rel="noreferrer">Grafana ↗</a></td>
     </tr>`;
   }).join("");
 }

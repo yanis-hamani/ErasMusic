@@ -6,6 +6,7 @@ ErasMusic is a social media platform that lets you meet new people through share
 
 - [Architecture](doc/architecture.md)
 - [Functional behavior](doc/functional.md)
+- [Streaming analytics lab](doc/streaming.md)
 
 ## Quick start
 
@@ -52,6 +53,9 @@ ErasMusic is a social media platform that lets you meet new people through share
    A successful response reports both PostgreSQL and Neo4j as connected.
 
 ### Optional analytics infrastructure
+
+For a complete walkthrough with example events, SQL and Cypher queries, and
+ingestion measurements, see the [streaming analytics lab](doc/streaming.md).
 
 Start the application together with Kafka, the analytics PostgreSQL database,
 and Grafana by enabling the `analytics` profile:
@@ -125,13 +129,32 @@ Run more consumer instances, up to the topic's eight useful parallel workers,
 with:
 
 ```bash
-docker compose --profile analytics up -d \
-  --scale analytics-consumer=4 \
-  analytics-consumer
+./scripts/scale-consumers.sh 4
 ```
 
-All instances join the same consumer group. Kafka reassigns the eight source
-partitions across them; additional instances beyond eight remain idle.
+The script accepts an integer from one to eight, runs the Compose scaling
+command, and displays the active consumer containers. All instances join the
+same `erasmusic-analytics` consumer group, so Kafka reassigns the eight source
+partitions across them. Scale back to one instance with
+`./scripts/scale-consumers.sh 1`.
+
+For host-side automatic scaling, run:
+
+```bash
+./scripts/autoscale-consumers.py
+```
+
+The autoscaler checks total `erasmusic-analytics` consumer-group lag every ten
+seconds. Lag above 5,000 adds one consumer, while lag below 500 continuously for
+60 seconds removes one. Consumer counts remain between one and eight, and every
+scaling operation starts a 30-second cooldown to avoid constant Kafka
+rebalancing. Stop it with `Ctrl+C`. Run one diagnostic observation without
+leaving it active with `./scripts/autoscale-consumers.py --once`; this still
+applies a scaling change if the policy requires one.
+
+The autoscaler runs on the host and calls Docker Compose commands; the Docker
+socket is never mounted into a container. Command failures are logged and
+retried at the next interval without changing the current consumer count.
 
 Generate the default correlated demonstration load of 100 events at 20 events
 per second using a reproducible behavior seed of `42`:
