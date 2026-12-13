@@ -83,10 +83,13 @@ datasource. Kafka, analytics PostgreSQL, and Grafana each use a named volume.
 All `analytics-consumer` instances join the `erasmusic-analytics` group. Each
 instance validates camel-case JSON events and inserts batches of at most 500
 records with `ON CONFLICT DO NOTHING`, making replayed event IDs idempotent.
-The Compose service has neither a fixed container name nor a published host
-port, allowing `scripts/scale-consumers.sh` to scale it manually from one to the
-topic's maximum of eight useful instances. The script also lists the running
-consumer containers after Compose completes.
+Compose starts eight consumer replicas by default, one for each source
+partition. The service has neither a fixed container name nor a published host
+port, so `scripts/scale-consumers.sh` can change the count from one to eight and
+list the running containers. The [launch modes](../README.md#choose-a-consumer-launch-mode)
+show how to start with a single fixed consumer or with one consumer and the
+host-side autoscaler.
+
 The host-side `scripts/autoscale-consumers.py` process checks total consumer
 group lag approximately every ten seconds and delegates every count change to
 the same manual scaling script. Lag above 5,000 adds one instance. Lag below 500

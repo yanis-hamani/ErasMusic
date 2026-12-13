@@ -136,6 +136,7 @@ services:
       context: .
       dockerfile: Dockerfile.analytics-consumer
     profiles: ["analytics"]
+    scale: 8
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       KAFKA_INTERACTION_TOPIC: user-interactions.v1

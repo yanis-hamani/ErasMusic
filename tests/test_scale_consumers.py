@@ -98,5 +98,6 @@ class AnalyticsConsumerComposeTests(unittest.TestCase):
             'KAFKA_CONSUMER_GROUP_ID: "${KAFKA_CONSUMER_GROUP_ID:-erasmusic-analytics}"',
             service,
         )
+        self.assertIn("\n    scale: 8\n", service)
         self.assertNotIn("container_name:", service)
         self.assertNotIn("\n    ports:", service)

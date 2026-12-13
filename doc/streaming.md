@@ -81,10 +81,16 @@ not needed for this walkthrough.
    ```
 
    The `analytics` profile starts the KRaft broker, analytics PostgreSQL,
-   consumer, Load Lab, and Grafana. The main stack starts Neo4j and its schema
-   initialization; the `seed` profile loads the graph and application sample
-   data, including the `demo` user. The analytics event table starts empty on a
-   fresh stack. The producer is run separately.
+   eight fixed consumers, the Load Lab, and Grafana. The main stack starts
+   Neo4j and its schema initialization; the `seed` profile loads the graph and
+   application sample data, including the `demo` user. The analytics event
+   table starts empty on a fresh stack. The producer is run separately.
+
+   For a single-consumer lab, add `--scale analytics-consumer=1` to the startup
+   command. To start with one consumer and enable autoscaling, use the same
+   override and then run `./scripts/autoscale-consumers.py` on the host (Python
+   3 required). See the [launch modes](../README.md#choose-a-consumer-launch-mode)
+   for how to switch between them.
 
 2. Check that the services and one-shot jobs are ready:
 
@@ -96,10 +102,10 @@ not needed for this walkthrough.
 
    Expect `kafka`, `neo4j`, and `analytics-postgres` to be healthy, the
    initialization and seed jobs listed above to exit with code `0`, and the
-   consumer to be running with `consumer_started` and `partitions_assigned`
-   messages in its logs. On a fresh broker the consumer can briefly log that
-   the group coordinator is unavailable. Wait for the partition assignment and
-   seed job completion before continuing.
+   configured number of consumers to be running with `consumer_started` and
+   `partitions_assigned` messages in their logs. On a fresh broker the consumers
+   can briefly log that the group coordinator is unavailable. Wait for the
+   partition assignments and seed job completion before continuing.
 
 3. Verify both topics created by `kafka-init`:
 

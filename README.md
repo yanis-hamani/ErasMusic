@@ -57,11 +57,40 @@ ErasMusic is a social media platform that lets you meet new people through share
 For a complete walkthrough with example events, SQL and Cypher queries, and
 ingestion measurements, see the [streaming analytics lab](doc/streaming.md).
 
-Start the application together with Kafka, the analytics PostgreSQL database,
-and Grafana by enabling the `analytics` profile:
+#### Choose a consumer launch mode
+
+The `analytics` profile starts Kafka, analytics PostgreSQL, the Load Lab, and
+Grafana alongside the application. Choose one of these commands from the
+repository root:
+
+**Eight fixed consumers (default):**
 
 ```bash
 docker compose --profile analytics up -d --build
+```
+
+**One fixed consumer:**
+
+```bash
+docker compose --profile analytics up -d --build --scale analytics-consumer=1
+```
+
+**Autoscaling (start with one consumer):**
+
+```bash
+docker compose --profile analytics up -d --build --scale analytics-consumer=1 \
+  && ./scripts/autoscale-consumers.py
+```
+
+The autoscaler runs in the foreground on the host and requires Python 3.
+`Ctrl+C` stops the autoscaler and leaves the containers at their current count.
+Stop it before switching to a fixed-count mode. The launch command without
+`--scale` sets the count back to eight.
+
+Check how many consumers are running:
+
+```bash
+docker compose --profile analytics ps --status running analytics-consumer
 ```
 
 The profile provisions the following resources automatically:
@@ -70,7 +99,7 @@ The profile provisions the following resources automatically:
 - the single-partition dead-letter topic `user-interactions.dlq`;
 - the `interaction_events` table and its analytics indexes;
 - the persistent `load_test_runs` history and one-active-run constraint;
-- a scalable analytics consumer using the `erasmusic-analytics` consumer group;
+- analytics consumers sharing the `erasmusic-analytics` consumer group;
 - a Grafana PostgreSQL datasource named `ErasMusic Analytics`;
 - a source-controlled funnel dashboard configured as Grafana's home page;
 - the browser-based ErasMusic Load Lab for starting and stopping test runs.
@@ -127,36 +156,31 @@ Follow the consumer's structured logs with:
 docker compose --profile analytics logs -f analytics-consumer
 ```
 
-Run more consumer instances, up to the topic's eight useful parallel workers,
-with:
+#### Adjust the consumer count on a running stack
+
+Use the scaling script to set a fixed count between one and eight:
 
 ```bash
-./scripts/scale-consumers.sh 4
+./scripts/scale-consumers.sh --no-deps 4
 ```
 
-The script accepts an integer from one to eight, runs the Compose scaling
-command, and displays the active consumer containers. All instances join the
-same `erasmusic-analytics` consumer group, so Kafka reassigns the eight source
-partitions across them. Scale back to one instance with
-`./scripts/scale-consumers.sh 1`.
+The script displays the active consumers, and Kafka reassigns the eight
+partitions across the group. Use `--no-deps` when the analytics stack is
+already running to skip starting its dependencies again.
 
-For host-side automatic scaling, run:
-
-```bash
-./scripts/autoscale-consumers.py
-```
-
-The autoscaler checks total `erasmusic-analytics` consumer-group lag every ten
-seconds. Lag above 5,000 adds one consumer, while lag below 500 continuously for
-60 seconds removes one. Consumer counts remain between one and eight, and every
-scaling operation starts a 30-second cooldown to avoid constant Kafka
-rebalancing. Stop it with `Ctrl+C`. Run one diagnostic observation without
-leaving it active with `./scripts/autoscale-consumers.py --once`; this still
+In [autoscaling mode](#choose-a-consumer-launch-mode), the autoscaler checks
+total `erasmusic-analytics` consumer-group lag approximately every ten seconds.
+Lag above 5,000 adds one consumer, while lag below 500 continuously for 60
+seconds removes one. Consumer counts remain between one and eight, and every
+scaling operation starts a 30-second cooldown to limit rebalances. Run one
+diagnostic observation with `./scripts/autoscale-consumers.py --once`; it
 applies a scaling change if the policy requires one.
 
 The autoscaler runs on the host and calls Docker Compose commands; the Docker
 socket is never mounted into a container. Command failures are logged and
 retried at the next interval without changing the current consumer count.
+
+#### Command-line producer
 
 Generate the default correlated demonstration load of 100 events at 20 events
 per second using a reproducible behavior seed of `42`:
@@ -192,6 +216,8 @@ docker compose \
 
 The producer is a manual one-shot service and never generates events during a
 normal analytics stack startup.
+
+#### Verify the analytics stack
 
 Verify the analytics schema with:
 
@@ -307,6 +333,9 @@ requirements:
 ```bash
 docker compose --profile analytics up -d --build analytics-consumer
 ```
+
+This uses the default of eight consumers. Add `--scale analytics-consumer=1`
+to keep a single consumer after rebuilding.
 
 The producer image is rebuilt automatically by adding `--build` to its one-shot
 command:
