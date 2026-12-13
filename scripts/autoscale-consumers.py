@@ -174,7 +174,12 @@ class ConsumerAutoscaler:
         scaled = desired_consumers != current_consumers
 
         if scaled:
-            output = self._command_runner((str(SCALE_SCRIPT), str(desired_consumers)))
+            scale_command = [str(SCALE_SCRIPT)]
+            if current_consumers:
+                # The analytics stack is already running; skip restarting kafka-init.
+                scale_command.append("--no-deps")
+            scale_command.append(str(desired_consumers))
+            output = self._command_runner(scale_command)
             if output:
                 print(output, end="" if output.endswith("\n") else "\n")
             self.state.last_scaled_at = now

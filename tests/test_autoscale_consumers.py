@@ -80,33 +80,34 @@ class AutoscalingPolicyTests(unittest.TestCase):
 
 class AutoscalerTickTests(unittest.TestCase):
     def test_tick_reads_lag_and_count_then_delegates_scaling(self):
-        calls = []
-
-        def command_runner(command):
-            calls.append(tuple(command))
-            if tuple(command) == KAFKA_LAG_COMMAND:
-                return LAG_OUTPUT.replace("50", "3000").replace("125", "3000")
-            if tuple(command) == CONSUMER_COUNT_COMMAND:
-                return "consumer-one\nconsumer-two\n"
-            if tuple(command) == (str(SCALE_SCRIPT), "3"):
-                return "scaled\n"
-            raise AssertionError(f"Unexpected command: {command}")
-
-        autoscaler = ConsumerAutoscaler(
-            AutoscalerConfig(), command_runner=command_runner, clock=lambda: 100
+        cases = (
+            ("consumer-one\nconsumer-two\n", ("--no-deps", "3")),
+            ("", ("1",)),
         )
-        with redirect_stdout(StringIO()):
-            autoscaler.tick()
+        for running_consumers, scale_arguments in cases:
+            with self.subTest(running_consumers=running_consumers):
+                calls = []
+                scale_command = (str(SCALE_SCRIPT), *scale_arguments)
+                responses = {
+                    KAFKA_LAG_COMMAND: LAG_OUTPUT.replace("50", "3000").replace("125", "3000"),
+                    CONSUMER_COUNT_COMMAND: running_consumers,
+                    scale_command: "scaled\n",
+                }
 
-        self.assertEqual(
-            calls,
-            [
-                KAFKA_LAG_COMMAND,
-                CONSUMER_COUNT_COMMAND,
-                (str(SCALE_SCRIPT), "3"),
-            ],
-        )
-        self.assertEqual(autoscaler.state.last_scaled_at, 100)
+                def command_runner(command):
+                    calls.append(tuple(command))
+                    return responses[tuple(command)]
+
+                autoscaler = ConsumerAutoscaler(
+                    AutoscalerConfig(), command_runner=command_runner, clock=lambda: 100
+                )
+                with redirect_stdout(StringIO()):
+                    autoscaler.tick()
+
+                self.assertEqual(
+                    calls, [KAFKA_LAG_COMMAND, CONSUMER_COUNT_COMMAND, scale_command]
+                )
+                self.assertEqual(autoscaler.state.last_scaled_at, 100)
 
     def test_script_is_executable(self):
         self.assertTrue(os.access(SCRIPT, os.X_OK))

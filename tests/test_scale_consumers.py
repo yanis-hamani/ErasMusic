@@ -55,6 +55,18 @@ class ScaleConsumersScriptTests(unittest.TestCase):
         self.assertIn("Active analytics consumers", result.stdout)
         self.assertIn("erasmusic-analytics-consumer-1 running", result.stdout)
 
+    def test_no_deps_scales_without_starting_dependencies(self):
+        result, invocations = self.run_script("--no-deps", "4")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(
+            invocations,
+            [
+                "compose up -d --no-deps --scale analytics-consumer=4 analytics-consumer",
+                "compose ps --status running analytics-consumer",
+            ],
+        )
+
     def test_invalid_counts_are_rejected_without_calling_docker(self):
         for arguments in (
             (),
@@ -63,6 +75,7 @@ class ScaleConsumersScriptTests(unittest.TestCase):
             ("9",),
             ("18446744073709551617",),
             ("2", "3"),
+            ("--no-deps",),
         ):
             with self.subTest(arguments=arguments):
                 result, invocations = self.run_script(*arguments)

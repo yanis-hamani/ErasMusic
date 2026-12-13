@@ -6,9 +6,15 @@ readonly MIN_CONSUMERS=1
 readonly MAX_CONSUMERS=8
 
 usage() {
-  echo "Usage: $0 <consumer-count>" >&2
+  echo "Usage: $0 [--no-deps] <consumer-count>" >&2
   echo "consumer-count must be an integer between ${MIN_CONSUMERS} and ${MAX_CONSUMERS}." >&2
 }
+
+scale_command=(docker compose up -d)
+if [[ ${1:-} == --no-deps ]]; then
+  scale_command+=(--no-deps)
+  shift
+fi
 
 if [[ $# -ne 1 ]]; then
   usage
@@ -31,7 +37,7 @@ fi
 consumer_count=$requested_count
 
 echo "Scaling analytics-consumer to ${consumer_count} instance(s)..."
-docker compose up -d \
+"${scale_command[@]}" \
   --scale "analytics-consumer=${consumer_count}" \
   analytics-consumer
 
