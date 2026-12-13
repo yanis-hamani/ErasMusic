@@ -23,16 +23,27 @@ token in PostgreSQL.
 | Spotify | Optionally link Spotify, import top tracks/artists and search its live catalog |
 | Recommendations | Discover non-friends and unjoined groups by music or social paths |
 
-TODO: Chat section should be more clear
-
-Direct chats require an existing friendship and are unique for a user pair.
-Only participants can read a chat or send messages. Membership of a group-owned
-chat is managed through the group API so that PostgreSQL and Neo4j stay aligned.
-
 List endpoints return pagination metadata. Validation and business failures use
 standard HTTP responses: `401` for invalid authentication, `403` for forbidden
 actions, `404` for missing resources, `409` for state conflicts and `422` for
 invalid input.
+
+## Chats
+
+`POST /chats` automatically includes the authenticated user. Pass only the
+other users in `participantIds`. Membership rules depend on the chat type:
+
+| Chat type | Creation and membership |
+|---|---|
+| Direct | Choose exactly one existing friend. Each pair can have only one direct chat, and membership is fixed. |
+| Standalone group | Choose at least one other user when creating the chat. Any participant can add members or leave. When the last member leaves, the chat and its messages are deleted. |
+| Group-owned | The group API creates the chat and manages membership so that PostgreSQL and Neo4j stay aligned. |
+
+`GET /chats` lists the authenticated user's chats by latest message activity.
+Only participants can read chat details, list its messages, or send messages.
+Messages are returned newest first, with ties broken by descending message ID.
+Message text must be non-blank and at most 4,000 characters. For the scoring
+rules for direct-chat messages, see [Direct-chat activity](#direct-chat-activity).
 
 ## Spotify integration
 

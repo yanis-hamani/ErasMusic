@@ -82,10 +82,19 @@ docker compose --profile analytics up -d --build --scale analytics-consumer=1 \
   && ./scripts/autoscale-consumers.py
 ```
 
-The autoscaler runs in the foreground on the host and requires Python 3.
-`Ctrl+C` stops the autoscaler and leaves the containers at their current count.
-Stop it before switching to a fixed-count mode. The launch command without
-`--scale` sets the count back to eight.
+The host autoscaler requires Python 3.11 or later and monitors
+`erasmusic-analytics`. Leave `KAFKA_CONSUMER_GROUP_ID` at that value when using
+autoscaling. Fixed-count consumers can use a different group.
+
+On a fresh broker, the autoscaler may log `autoscaler_check_failed` until the
+group has committed offsets for all eight partitions. Run a fault-free **Quick**
+test in the Load Lab and wait for it to drain. The autoscaler retries on the
+next check. To check for numeric lag on each partition, see
+[measuring ingestion](doc/streaming.md#reflection-and-measuring-ingestion).
+
+`Ctrl+C` stops the foreground autoscaler and leaves the containers at their
+current count. Stop it before switching to a fixed-count mode. The launch
+command without `--scale` sets the count back to eight.
 
 Check how many consumers are running:
 
@@ -99,7 +108,7 @@ The profile provisions the following resources automatically:
 - the single-partition dead-letter topic `user-interactions.dlq`;
 - the `interaction_events` table and its analytics indexes;
 - the persistent `load_test_runs` history and one-active-run constraint;
-- analytics consumers sharing the `erasmusic-analytics` consumer group;
+- analytics consumers sharing one group (`erasmusic-analytics` by default);
 - a Grafana PostgreSQL datasource named `ErasMusic Analytics`;
 - a source-controlled funnel dashboard configured as Grafana's home page;
 - the browser-based ErasMusic Load Lab for starting and stopping test runs.
@@ -177,13 +186,14 @@ diagnostic observation with `./scripts/autoscale-consumers.py --once`; it
 applies a scaling change if the policy requires one.
 
 The autoscaler runs on the host and calls Docker Compose commands; the Docker
-socket is never mounted into a container. Command failures are logged and
-retried at the next interval without changing the current consumer count.
+socket is never mounted into a container. Failed checks are logged and retried
+at the next interval.
 
 #### Command-line producer
 
-Generate the default correlated demonstration load of 100 events at 20 events
-per second using a reproducible behavior seed of `42`:
+The CLI defaults to 100 events at 20 events per second with behavior seed `42`.
+The browser's **Quick** preset uses the settings in
+[Browser-based load testing](#browser-based-load-testing).
 
 ```bash
 docker compose \
@@ -223,19 +233,18 @@ Verify the analytics schema with:
 
 ```bash
 docker compose --profile analytics exec analytics-postgres \
-  psql -U "${ANALYTICS_POSTGRES_USER:-analytics_user}" \
-  -d "${ANALYTICS_POSTGRES_DB:-erasmusic_analytics}" \
-  -c '\d interaction_events'
+  sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\d interaction_events"'
 ```
 
 The analytics PostgreSQL, Kafka, and Grafana data use named volumes and survive
 normal container recreation. As with the application databases,
 `docker compose down -v` explicitly deletes them.
 
-After the analytics stack is healthy, run the end-to-end consumer smoke test:
+After the analytics stack is healthy, run the end-to-end consumer smoke test
+with Python 3.11 or later on the host:
 
 ```bash
-python scripts/smoke-test-analytics-consumer.py
+python3 scripts/smoke-test-analytics-consumer.py
 ```
 
 It publishes one valid event twice and one malformed event, then verifies that
@@ -244,14 +253,16 @@ event in the dead-letter topic.
 
 ## Optional Spotify setup
 
-1. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
-2. Add this redirect URI to the app settings exactly as written:
+1. In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard),
+   choose **Create app** and enter a name and description.
+2. Add this redirect URI exactly as written:
 
    ```text
    http://127.0.0.1:8000/spotify/callback
    ```
 
-3. Check Web API
+3. Accept the Developer Terms of Service and save. On the app overview, copy
+   the **Client ID** and use **View client secret** to get the **Client Secret**.
 4. Generate a dedicated Fernet key. Do not reuse `SECRET_KEY`:
 
    ```bash
@@ -268,9 +279,10 @@ event in the dead-letter topic.
    ```
 
 The redirect URI must match the Dashboard value exactly, including scheme,
-host, port and path. In Spotify Development Mode, the app owner currently needs
-Spotify Premium and the app can have at most five allowlisted users. Add every
-tester in the Dashboard before they try to connect.
+host, port and path. New apps start on Spotify's
+[Personal tier](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers).
+The app owner needs Spotify Premium and can add up to five other Spotify users
+under **User Management** in the Dashboard.
 
 After logging in to ErasMusic, call `GET /spotify/connect` with the access token
 and open the returned `authorizationUrl`. Spotify redirects to the callback,
@@ -368,19 +380,30 @@ docker compose run --rm api python -m unittest discover -v
 
 ### Reset and reseed
 
-The following command permanently deletes all local PostgreSQL, Neo4j, Kafka,
-and Grafana data:
+The following command permanently deletes this Compose project's local
+PostgreSQL, Neo4j, Kafka, and Grafana data:
 
 ```bash
-docker compose down -v --remove-orphans
+docker compose --profile analytics --profile seed down -v --remove-orphans
 ```
 
-Then recreate and seed everything:
+Then choose which stack to restart.
+
+**Seed the application databases:**
 
 ```bash
 docker compose --profile seed up -d --build
-docker compose logs -f postgres-seed neo4j-seed
 ```
+
+**Seed the application databases and start analytics:**
+
+```bash
+docker compose --profile analytics --profile seed up -d --build
+```
+
+For either mode, follow `docker compose logs -f postgres-seed neo4j-seed`
+until both seed jobs finish. The analytics database starts empty; use the Load
+Lab or CLI producer to send events.
 
 Use the same reset procedure after changing PostgreSQL initialization scripts
 or when a seed import fails partway through. Both `scripts/psql-init/` and

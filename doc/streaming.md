@@ -68,9 +68,9 @@ Application API <----> Neo4j (recommendation graph)
 
 You need Git, Docker with the Compose plugin (`docker compose version`), and
 access to the container image and Python package registries used by the build.
-Run the commands from the repository root. Docker runs the application and
-database clients, so a host Python installation and Spotify credentials are
-not needed for this walkthrough.
+Run the commands from the repository root. Docker runs the application,
+producer CLI, and database clients. Spotify credentials are optional. The
+optional host autoscaler and smoke test require Python 3.11 or later.
 
 1. Copy the example environment file and start the seeded application and
    analytics services:
@@ -88,15 +88,17 @@ not needed for this walkthrough.
 
    For a single-consumer lab, add `--scale analytics-consumer=1` to the startup
    command. To start with one consumer and enable autoscaling, use the same
-   override and then run `./scripts/autoscale-consumers.py` on the host (Python
-   3 required). See the [launch modes](../README.md#choose-a-consumer-launch-mode)
+   override and then run `./scripts/autoscale-consumers.py` on the host. Keep
+   `KAFKA_CONSUMER_GROUP_ID=erasmusic-analytics` in autoscaling mode; the script
+   monitors that group. See the [launch modes](../README.md#choose-a-consumer-launch-mode)
    for how to switch between them.
 
 2. Check that the services and one-shot jobs are ready:
 
    ```bash
    docker compose --profile analytics --profile seed ps -a \
-     kafka kafka-init neo4j neo4j-init neo4j-seed analytics-postgres analytics-consumer
+      kafka kafka-init neo4j neo4j-init neo4j-seed postgres-seed \
+      analytics-postgres analytics-migrate analytics-consumer
    docker compose --profile analytics logs --tail=20 analytics-consumer
    ```
 
@@ -105,7 +107,13 @@ not needed for this walkthrough.
    configured number of consumers to be running with `consumer_started` and
    `partitions_assigned` messages in their logs. On a fresh broker the consumers
    can briefly log that the group coordinator is unavailable. Wait for the
-   partition assignments and seed job completion before continuing.
+   partition assignments and seed job completion before continuing. For the
+   autoscaler, missing committed offsets can also mean `LAG` is not yet
+   numeric. Run a fault-free **Quick** test from the
+   [Load Lab](http://localhost:8080), wait for it to drain, and
+   [check lag for each partition](#reflection-and-measuring-ingestion). The
+   autoscaler logs `autoscaler_check_failed` and retries until it has numeric
+   lag values.
 
 3. Verify both topics created by `kafka-init`:
 
@@ -158,6 +166,11 @@ not needed for this walkthrough.
    Expect `100` after the consumer catches up. If the count is still
    increasing, run the `SELECT` again after a few seconds. Keep the `psql`
    session open for the queries below, or type `\q` to exit.
+
+   To try the browser instead, open the [Load Lab](http://localhost:8080). Its
+   **Quick** preset sends 10,000 messages at a target of 1,000 per second,
+   using 100 virtual users. The [README preset table](../README.md#browser-based-load-testing)
+   lists the browser's other settings.
 
 ## How the code works
 
@@ -226,7 +239,7 @@ valid event or with malformed JSON, without increasing the message count.
    the inserts and dead-letter sends succeed. If a write or the offset commit
    fails, the process exits, Compose restarts it, and Kafka may redeliver the
    uncommitted records. For a test of duplicate and malformed messages, see the
-   [analytics smoke test instructions](../README.md#optional-analytics-infrastructure).
+    [analytics smoke test instructions](../README.md#verify-the-analytics-stack).
 
 ### Configuration
 
@@ -234,7 +247,7 @@ valid event or with malformed JSON, without increasing the message count.
 |---|---|
 | `KAFKA_BOOTSTRAP_SERVERS` | `kafka:19092` inside Compose |
 | `KAFKA_INTERACTION_TOPIC`, `KAFKA_INTERACTION_DLQ_TOPIC` | `user-interactions.v1`, `user-interactions.dlq` |
-| `KAFKA_CONSUMER_GROUP_ID` | `erasmusic-analytics`; override in `.env` |
+| `KAFKA_CONSUMER_GROUP_ID` | `erasmusic-analytics`; fixed-count consumers can override it in `.env`, but the autoscaler monitors the default group |
 | `ANALYTICS_CONSUMER_BATCH_SIZE`, `ANALYTICS_CONSUMER_BATCH_TIMEOUT_MS` | At most 500 records per poll and up to 1,000 ms waiting for records; override in `.env` |
 | `ANALYTICS_POSTGRES_*` | Host `analytics-postgres`, port `5432` inside Compose; user, database, and password in `.env` |
 | `NEO4J_PASSWORD` | Neo4j password from `.env`; database user is `neo4j` |
@@ -366,8 +379,16 @@ short-term affinity for artists in that genre.
   Stored event IDs remain unique, but a dead-letter record may be published
   again on replay. Kafka and PostgreSQL do not share one transaction.
 
-To compare ingestion rates, run the default 100-event load first, then try
-a larger one with faults still disabled:
+To reproduce the one-consumer setup used in the example below, stop the
+autoscaler if it is running and set the running analytics stack to one worker:
+
+```bash
+docker compose --profile analytics up -d --no-deps \
+  --scale analytics-consumer=1 analytics-consumer
+```
+
+Wait for the partition assignments, then run the default 100-event CLI load
+followed by a larger one with faults still disabled:
 
 ```bash
 docker compose --profile analytics --profile producer run --rm analytics-producer \
@@ -411,8 +432,8 @@ Compare these signals for the same run:
    **Events per second** panel groups by `occurred_at`, which is why the SQL
    above is useful when comparing event generation with database ingestion.
 
-In one local run on Linux with 12 logical CPUs, about 14 GiB of RAM, and one
-consumer, the 10,000-event test targeted 500 events/s. Kafka acknowledged
+In a previous local run on Linux with 12 logical CPUs, about 14 GiB of RAM, and
+one consumer, the 10,000-event test targeted 500 events/s. Kafka acknowledged
 about 500 events/s and PostgreSQL stored all 10,000 rows, with 499–504 rows per
 full one-second bucket between the partial first and last buckets. One lag
 sample during the run showed 16 records; the post-run sample showed zero.

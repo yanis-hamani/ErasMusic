@@ -80,9 +80,10 @@ identifiers provide the correlation required for recommendation funnels.
 Grafana reads this database through the provisioned `ErasMusic Analytics`
 datasource. Kafka, analytics PostgreSQL, and Grafana each use a named volume.
 
-All `analytics-consumer` instances join the `erasmusic-analytics` group. Each
-instance validates camel-case JSON events and inserts batches of at most 500
-records with `ON CONFLICT DO NOTHING`, making replayed event IDs idempotent.
+All `analytics-consumer` instances join the group configured by
+`KAFKA_CONSUMER_GROUP_ID` (`erasmusic-analytics` by default). Each instance
+validates camel-case JSON events and inserts batches of up to 500 records by
+default. `ON CONFLICT DO NOTHING` makes replayed event IDs idempotent.
 Compose starts eight consumer replicas by default, one for each source
 partition. The service has neither a fixed container name nor a published host
 port, so `scripts/scale-consumers.sh` can change the count from one to eight and
@@ -90,13 +91,16 @@ list the running containers. The [launch modes](../README.md#choose-a-consumer-l
 show how to start with a single fixed consumer or with one consumer and the
 host-side autoscaler.
 
-The host-side `scripts/autoscale-consumers.py` process checks total consumer
-group lag approximately every ten seconds and delegates every count change to
-the same manual scaling script. Lag above 5,000 adds one instance. Lag below 500
-for a continuous 60-second window removes one instance. Counts are clamped from
-one through eight, and a 30-second cooldown after scaling limits Kafka partition
-rebalances. Docker control remains on the host; no service mounts the Docker
-socket.
+The host-side `scripts/autoscale-consumers.py` requires Python 3.11 or later.
+It checks total lag for `erasmusic-analytics` approximately every ten seconds
+and does not read the consumer group's `.env` override. It skips a check when
+Kafka reports an unavailable lag value. Lag above 5,000 adds one
+instance. Lag below 500 for a continuous 60-second window removes one instance.
+Counts are clamped from one through eight, and a 30-second cooldown limits
+rebalances. The autoscaler invokes the same scaling script, skipping
+dependency startup when a consumer is already running. Docker control remains
+on the host; no service mounts the Docker socket.
+
 Malformed events are wrapped with their source topic, partition, and offset and
 published to the dead-letter topic. Source offsets are committed only after
 both dead-letter publishing and the PostgreSQL transaction succeed. A runtime
